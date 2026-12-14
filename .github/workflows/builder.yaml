@@ -10,6 +10,7 @@ on:
   push:
     branches:
       - main
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -38,22 +39,33 @@ jobs:
         env:
           APPS: ${{ steps.apps.outputs.addons }}
           CHANGED_FILES: ${{ steps.changed_files.outputs.all_changed_files }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
-          changed_apps=()
+          # Normalise app directories ("./adguardhome-sync" -> "adguardhome-sync")
+          apps=()
+          for app in ${APPS}; do
+            app="${app#./}"; app="${app%/}"
+            apps+=("${app}")
+          done
+          echo "Apps found: ${apps[*]:-none}"
+          echo "Changed files: ${CHANGED_FILES:-none}"
 
-          # If the workflow file itself changed, rebuild all apps
-          if [[ "${CHANGED_FILES}" =~ \.github/workflows/(builder|build-app)\.yaml ]]; then
-            changed_apps=(${APPS})
+          changed_apps=()
+          # Manual run, or workflow files changed: rebuild every app
+          if [[ "${EVENT_NAME}" == "workflow_dispatch" \
+                || "${CHANGED_FILES}" =~ \.github/workflows/(builder|build-app)\.yaml ]]; then
+            changed_apps=("${apps[@]}")
           else
-            for app in ${APPS}; do
+            for app in "${apps[@]}"; do
               for file in ${MONITORED_FILES}; do
-                if [[ "${CHANGED_FILES}" =~ ${app}/${file} ]]; then
+                if [[ " ${CHANGED_FILES} " == *" ${app}/${file}"* ]]; then
                   changed_apps+=("${app}")
                   break
                 fi
               done
             done
           fi
+          echo "Apps to build: ${changed_apps[*]:-none}"
 
           if [[ ${#changed_apps[@]} -gt 0 ]]; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
@@ -77,5 +89,5 @@ jobs:
     uses: ./.github/workflows/build-app.yaml
     with:
       app: ${{ matrix.app }}
-      publish: ${{ github.event_name == 'push' }}
+      publish: ${{ github.event_name != 'pull_request' }}
     secrets: inherit
