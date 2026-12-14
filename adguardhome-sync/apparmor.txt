@@ -1,0 +1,83 @@
+#include <tunables/global>
+
+# AdGuardHome Sync — profil AppArmor (0.6.0)
+# Le Supervisor renomme ce profil d'après le slug de l'app au chargement.
+# Mode strict depuis la 0.6.0b3. Le profil a d'abord tourné en mode « complain »
+# sur l'instance de test (0.6.0b1/b2, 2026-12-06/07) : seul accès non prévu
+# relevé, le dossier /run/ lui-même au démarrage de s6-overlay.
+# Relever les accès : ha host logs --identifier audit | grep apparmor
+profile adguardhome_sync flags=(attach_disconnected,mediate_deleted) {
+  #include <abstractions/base>
+  #include <abstractions/nameservice>
+
+  # Réseau : TCP sortant (origine, répliques, API de HA) et entrant (Ingress).
+  network inet stream,
+  network inet6 stream,
+  network inet dgram,
+  network inet6 dgram,
+  network unix,
+
+  # Capacités utilisées par s6-overlay, bashio et nginx (changement
+  # d'utilisateur des processus nginx, droits sur /run et /data).
+  capability chown,
+  capability dac_override,
+  capability fowner,
+  capability fsetid,
+  capability kill,
+  capability setgid,
+  capability setuid,
+
+  signal (send, receive),
+
+  # s6-overlay v3
+  /init rix,
+  /package/** rix,
+  /command/** rix,
+  /etc/s6-overlay/** rix,
+  /run/s6/** rwix,
+  /run/s6-rc*/** rwix,
+  /run/service/** rwix,
+  /etc/services.d/** rwix,
+  /etc/cont-init.d/** rwix,
+  /etc/cont-finish.d/** rwix,
+  /run/ rw,
+  /run/** rwk,
+
+  # Outils du système (bash, jq, curl, busybox…) et bibliothèques
+  /bin/** rix,
+  /sbin/** rix,
+  /usr/bin/** rix,
+  /usr/sbin/** rix,
+  /lib/** rm,
+  /usr/lib/** rm,
+  /usr/share/** r,
+  /etc/** r,
+  /proc/** r,
+  /sys/fs/cgroup/** r,
+  /dev/null rw,
+  /dev/urandom r,
+  /dev/tty rw,
+  /dev/pts/* rw,
+  /dev/shm/** rwk,
+
+  # Bashio
+  /usr/lib/bashio/** ix,
+  /tmp/** rwk,
+
+  # Options de l'app et données persistantes
+  /data/** rw,
+
+  # Fonctions communes de l'app (pause, sonde, notifications)
+  /usr/local/lib/adguardhome-sync/** r,
+
+  # Binaire adguardhome-sync
+  /usr/local/bin/adguardhome-sync rix,
+
+  # nginx (proxy Ingress et page d'information)
+  /usr/sbin/nginx rix,
+  /etc/nginx/** r,
+  /var/lib/nginx/** rwk,
+  /var/log/nginx/** rw,
+  /var/www/adguardhome-sync/** r,
+  /run/nginx/** rwk,
+}

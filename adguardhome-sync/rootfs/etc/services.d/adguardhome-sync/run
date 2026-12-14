@@ -1,0 +1,145 @@
+#!/usr/bin/with-contenv bashio
+# shellcheck shell=bash
+# ==============================================================================
+# Home Assistant Add-on: AdGuardHome Sync
+# ==============================================================================
+# shellcheck source=/dev/null
+source /usr/local/lib/adguardhome-sync/common.sh
+
+# --- Pause en cours : ne pas lancer la synchronisation ------------------------
+# Le service origin-watchdog relance ce service quand l'origine est de nouveau
+# disponible (s6-svc -r).
+if is_paused; then
+    bashio::log.warning "Synchronisation en pause : en attente du retour de l'origine"
+    # sleep de busybox ne connaît pas « infinity » : 24 h, puis s6 relance ce
+    # script, qui revérifie la pause.
+    exec sleep 86400
+fi
+
+# --- Vérification de l'origine au premier démarrage du conteneur --------------
+# Origine indisponible au démarrage = démarrage directement en pause.
+if watchdog_enabled && [ ! -f "${STATE_DIR}/started" ]; then
+    touch "${STATE_DIR}/started"
+    attempt=1
+    until probe_origin; do
+        bashio::log.warning "Origine indisponible au démarrage (essai ${attempt}/3) : $(reason_text fr "${PROBE_REASON}")"
+        if [ "${attempt}" -ge 3 ]; then
+            enter_pause "${PROBE_REASON}" "true"
+            exec sleep 86400
+        fi
+        attempt=$((attempt + 1))
+        sleep 10
+    done
+fi
+touch "${STATE_DIR}/started"
+
+# --- Coupure signalée avant un redémarrage de l'app, origine revenue depuis ---
+# Sans ce bloc, la reprise ne serait jamais annoncée (0.6.0b4).
+if [ -f "${PAUSE_MARKER}" ]; then
+    if watchdog_enabled; then
+        leave_pause
+    else
+        rm -f "${PAUSE_MARKER}"
+    fi
+fi
+write_status "running" "" "$(date -Iseconds)"
+
+bashio::log.info "Demarrage d'AdGuardHome Sync..."
+
+# --- Niveau de log ---
+export LOG_LEVEL=$(bashio::config 'log_level')
+
+# --- Debug : afficher la config sans démarrer ---
+export PRINT_CONFIG_ONLY=$(bashio::config 'print_config_only')
+
+# --- Synchronisation au démarrage ---
+export RUN_ON_START=$(bashio::config 'run_sync_on_startup')
+
+# --- Intervalle de synchronisation (menu -> cron) ---
+sync_interval=$(bashio::config 'sync_interval')
+case "${sync_interval}" in
+    every_15min)  export CRON="*/15 * * * *" ;;
+    every_30min)  export CRON="*/30 * * * *" ;;
+    every_hour)   export CRON="0 */1 * * *"  ;;
+    every_2hours) export CRON="0 */2 * * *"  ;;
+    every_6hours) export CRON="0 */6 * * *"  ;;
+    every_12hours)export CRON="0 */12 * * *" ;;
+    every_day)    export CRON="0 0 * * *"    ;;
+    disabled)     export CRON=""              ;;
+esac
+bashio::log.info "Intervalle de sync : ${sync_interval} (cron: '${CRON}')"
+
+# --- Continuer malgré les erreurs ---
+export CONTINUE_ON_ERROR=$(bashio::config 'continue_on_error')
+
+# --- Délai maximum d'une requête vers l'origine ou une réplique ---
+# Évite une synchronisation bloquée pendant des heures sur une instance qui ne
+# répond plus (cas réel du 2026-11-24).
+export HTTP_CLIENT_TIMEOUT="$(opt '.http_client_timeout' '60')s"
+bashio::log.info "Délai maximum des requêtes : ${HTTP_CLIENT_TIMEOUT}"
+
+# --- Instance d'origine ---
+export ORIGIN_URL=$(bashio::config 'origin.url')
+export ORIGIN_USERNAME=$(bashio::config 'origin.username')
+export ORIGIN_PASSWORD=$(bashio::config 'origin.password')
+export ORIGIN_INSECURE_SKIP_VERIFY=$(bashio::config 'origin.insecure_skip_verify')
+export ORIGIN_AUTO_SETUP=$(bashio::config 'origin.auto_setup')
+bashio::log.info "Instance d'origine : ${ORIGIN_URL}"
+
+# --- Répliques ---
+# On compte les répliques directement avec jq sur /data/options.json.
+# Ne PAS utiliser bashio::config 'replicas|keys[]' : bashio injecte la cle
+# dans plusieurs tests if/elif, et jq multiplie alors les resultats
+# (5 repliques -> des milliers d'iterations).
+replica_count=$(jq -r '.replicas | length' /data/options.json)
+bashio::log.info "Nombre de repliques configurees : ${replica_count}"
+
+for (( i=0; i<replica_count; i++ )); do
+    index=$((i + 1))
+    url=$(jq -r ".replicas[${i}].url" /data/options.json)
+    export "REPLICA${index}_URL=${url}"
+    export "REPLICA${index}_USERNAME=$(jq -r ".replicas[${i}].username" /data/options.json)"
+    export "REPLICA${index}_PASSWORD=$(jq -r ".replicas[${i}].password" /data/options.json)"
+    export "REPLICA${index}_INSECURE_SKIP_VERIFY=$(jq -r ".replicas[${i}].insecure_skip_verify" /data/options.json)"
+    export "REPLICA${index}_AUTO_SETUP=$(jq -r ".replicas[${i}].auto_setup" /data/options.json)"
+    bashio::log.info "Replique #${index} : ${url}"
+done
+
+# --- Interface web ---
+export API_PORT=8080
+export API_DARK_MODE=$(bashio::config 'api_dark_mode')
+
+# --- Fonctionnalites a synchroniser ---
+export FEATURES_GENERAL_SETTINGS=$(bashio::config 'sync_general_settings')
+export FEATURES_FILTERS=$(bashio::config 'sync_filters')
+export FEATURES_SERVICES=$(bashio::config 'sync_services')
+export FEATURES_CLIENT_SETTINGS=$(bashio::config 'sync_client_settings')
+export FEATURES_QUERY_LOG_CONFIG=$(bashio::config 'sync_query_log_config')
+export FEATURES_STATS_CONFIG=$(bashio::config 'sync_stats_config')
+export FEATURES_DNS_SERVER_CONFIG=$(bashio::config 'sync_dns_server_config')
+export FEATURES_DNS_ACCESS_LISTS=$(bashio::config 'sync_dns_access_lists')
+export FEATURES_DNS_REWRITES=$(bashio::config 'sync_dns_rewrites')
+export FEATURES_DHCP_SERVER_CONFIG=$(bashio::config 'sync_dhcp_server_config')
+export FEATURES_DHCP_STATIC_LEASES=$(bashio::config 'sync_dhcp_static_leases')
+export FEATURES_THEME=$(bashio::config 'sync_theme')
+export FEATURES_TLS_CONFIG=$(bashio::config 'sync_tls_config')
+
+# --- Mode débogage : afficher la configuration une seule fois ---
+# Le binaire affiche la configuration puis s'arrête : sans ce bloc, s6 le
+# relancerait toutes les quelques secondes. Les mots de passe et les jetons
+# sont masqués dans la sortie.
+if [ "${PRINT_CONFIG_ONLY}" = "true" ]; then
+    write_status "debug" "print_config_only" "$(date -Iseconds)"
+    if [ ! -f "${STATE_DIR}/config_printed" ]; then
+        touch "${STATE_DIR}/config_printed"
+        bashio::log.info "Mode débogage : affichage de la configuration (mots de passe et jetons masqués)"
+        /usr/local/bin/adguardhome-sync run 2>&1 | sed -E \
+            -e 's/^([A-Za-z0-9_]*(PASSWORD|TOKEN|COOKIE)[A-Za-z0-9_]*=).*/\1********/' \
+            -e 's/^([[:space:]]*-?[[:space:]]*(password|cookie|token)[[:space:]]*:[[:space:]]*).+/\1********/I'
+    fi
+    bashio::log.warning "Mode débogage actif : la synchronisation ne démarre pas. Désactivez « Afficher la configuration seulement » puis redémarrez l'application."
+    exec sleep 86400
+fi
+
+bashio::log.info "Lancement (log: ${LOG_LEVEL}, run_on_start: ${RUN_ON_START})..."
+exec /usr/local/bin/adguardhome-sync run

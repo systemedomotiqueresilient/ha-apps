@@ -1,0 +1,121 @@
+---
+configuration:
+  log_level:
+    name: Niveau de journal
+    description: >-
+      Niveau de détail du journal de l'application. « debug » affiche aussi
+      chaque vérification de l'origine faite par la surveillance.
+  run_sync_on_startup:
+    name: Synchroniser au démarrage
+    description: Lance une synchronisation dès le démarrage de l'application.
+  sync_interval:
+    name: Fréquence de synchronisation
+    description: >-
+      Fréquence à laquelle la configuration de l'origine est recopiée sur les
+      répliques. « disabled » désactive les synchronisations planifiées
+      (synchronisation manuelle depuis l'interface web uniquement).
+  continue_on_error:
+    name: Continuer malgré les erreurs
+    description: >-
+      Continue la synchronisation des autres répliques quand l'une d'elles
+      échoue.
+  http_client_timeout:
+    name: Délai maximum des requêtes (secondes)
+    description: >-
+      Durée maximale d'une requête vers l'origine ou une réplique. Évite
+      qu'une synchronisation reste bloquée des heures sur une instance qui ne
+      répond plus.
+  watchdog:
+    name: Surveillance de l'origine
+    description: >-
+      Met la synchronisation en pause quand l'origine est indisponible, puis
+      la reprend seule. Les répliques ne sont pas modifiées pendant la pause.
+    fields:
+      enabled:
+        name: Activée
+        description: Active ou désactive la pause et la reprise automatiques.
+      failures_before_pause:
+        name: Échecs avant la pause
+        description: Nombre de vérifications ratées d'affilée (une par minute) avant la pause.
+      successes_before_resume:
+        name: Succès avant la reprise
+        description: Nombre de vérifications réussies d'affilée avant la reprise.
+      resume_check_minutes:
+        name: Intervalle de vérification en pause (minutes)
+        description: Temps entre deux vérifications de l'origine pendant la pause.
+  admin_notify_target:
+    name: Téléphone de l'administrateur (facultatif)
+    description: >-
+      Entité (notify.xxx) ou service (notify.mobile_app_xxx) prévenu au début
+      et à la fin d'une pause. Laisser vide pour utiliser le téléphone choisi
+      dans les intégrations SDR, s'il y en a.
+  print_config_only:
+    name: Afficher la configuration seulement (débogage)
+    description: >-
+      Affiche la configuration générée et s'arrête sans synchroniser.
+      Attention : elle contient les mots de passe en clair, ne jamais la
+      partager telle quelle.
+  origin:
+    name: Origine
+    description: L'instance AdGuard Home dont la configuration est recopiée.
+    fields:
+      url:
+        name: Adresse
+        description: Adresse de l'interface web de l'origine, par exemple http://192.0.2.10:3000
+      username:
+        name: Identifiant
+      password:
+        name: Mot de passe
+      insecure_skip_verify:
+        name: Ignorer la vérification TLS
+        description: Accepte un certificat HTTPS invalide ou auto-signé.
+      auto_setup:
+        name: Configuration initiale automatique
+        description: Lance l'assistant de première configuration si nécessaire.
+  replicas:
+    name: Répliques
+    description: Les instances AdGuard Home qui reçoivent la configuration de l'origine.
+    fields:
+      url:
+        name: Adresse
+      username:
+        name: Identifiant
+      password:
+        name: Mot de passe
+      insecure_skip_verify:
+        name: Ignorer la vérification TLS
+      auto_setup:
+        name: Configuration initiale automatique
+  api_port:
+    name: Port de l'interface web
+  api_dark_mode:
+    name: Thème sombre de l'interface web
+  sync_general_settings:
+    name: Synchroniser les réglages généraux
+  sync_filters:
+    name: Synchroniser les listes de filtres
+  sync_services:
+    name: Synchroniser les services bloqués
+  sync_client_settings:
+    name: Synchroniser les clients
+  sync_query_log_config:
+    name: Synchroniser les réglages du journal des requêtes
+  sync_stats_config:
+    name: Synchroniser les réglages des statistiques
+  sync_dns_server_config:
+    name: Synchroniser les réglages du serveur DNS
+  sync_dns_access_lists:
+    name: Synchroniser les listes d'accès DNS
+  sync_dns_rewrites:
+    name: Synchroniser les réécritures DNS
+  sync_dhcp_server_config:
+    name: Synchroniser les réglages du serveur DHCP
+  sync_dhcp_static_leases:
+    name: Synchroniser les baux DHCP statiques
+  sync_theme:
+    name: Synchroniser le thème de l'interface web
+  sync_tls_config:
+    name: Synchroniser les réglages TLS
+    description: Désactivé par défaut ; les certificats diffèrent en général d'une instance à l'autre.
+network:
+  8080/tcp: Interface web (accès direct, facultatif ; la barre latérale passe par Ingress)

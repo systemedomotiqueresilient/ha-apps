@@ -1,0 +1,76 @@
+#!/usr/bin/with-contenv bashio
+# shellcheck shell=bash
+# ==============================================================================
+# AdGuardHome Sync — surveillance de l'origine (pause / reprise automatiques)
+# ==============================================================================
+# shellcheck source=/dev/null
+source /usr/local/lib/adguardhome-sync/common.sh
+
+if ! watchdog_enabled; then
+    bashio::log.info "Surveillance de l'origine désactivée"
+    exec sleep 86400
+fi
+
+FAILURES_BEFORE_PAUSE=$(opt '.watchdog.failures_before_pause' '5')
+SUCCESSES_BEFORE_RESUME=$(opt '.watchdog.successes_before_resume' '2')
+RESUME_CHECK_MINUTES=$(opt '.watchdog.resume_check_minutes' '5')
+RUNNING_CHECK_SECONDS=60
+
+bashio::log.info "Surveillance de l'origine : pause après ${FAILURES_BEFORE_PAUSE} échec(s) à ${RUNNING_CHECK_SECONDS} s d'intervalle, reprise après ${SUCCESSES_BEFORE_RESUME} succès à ${RESUME_CHECK_MINUTES} min d'intervalle"
+
+# Laisser le service adguardhome-sync faire sa propre vérification de démarrage.
+sleep "${RUNNING_CHECK_SECONDS}"
+
+failures=0
+successes=0
+last_reason=""
+
+while true; do
+    if is_paused; then
+        # --- En pause : attendre que l'origine soit stable avant de reprendre ---
+        if probe_origin; then
+            successes=$((successes + 1))
+            bashio::log.debug "Origine disponible (${successes}/${SUCCESSES_BEFORE_RESUME})"
+            if [ "${successes}" -ge "${SUCCESSES_BEFORE_RESUME}" ]; then
+                leave_pause
+                restart_sync_service
+                successes=0
+                failures=0
+                last_reason=""
+                sleep "${RUNNING_CHECK_SECONDS}"
+                continue
+            fi
+        else
+            if [ "${successes}" -gt 0 ] || [ "${PROBE_REASON}" != "${last_reason}" ]; then
+                bashio::log.debug "Origine toujours indisponible : $(reason_text fr "${PROBE_REASON}")"
+            fi
+            successes=0
+            last_reason="${PROBE_REASON}"
+        fi
+        sleep $((RESUME_CHECK_MINUTES * 60))
+    else
+        # --- En marche : compter les échecs consécutifs ---
+        if probe_origin; then
+            if [ "${failures}" -gt 0 ]; then
+                bashio::log.debug "Origine de nouveau joignable après ${failures} échec(s)"
+            fi
+            failures=0
+            last_reason=""
+        else
+            failures=$((failures + 1))
+            # Décision 0.5.0 : en fonctionnement normal, aucune ligne de log ;
+            # une seule ligne au moment de la pause (enter_pause). Détail en debug.
+            bashio::log.debug "Origine indisponible (${failures}/${FAILURES_BEFORE_PAUSE}) : $(reason_text fr "${PROBE_REASON}")"
+            if [ "${failures}" -ge "${FAILURES_BEFORE_PAUSE}" ]; then
+                enter_pause "${PROBE_REASON}" "false"
+                restart_sync_service
+                failures=0
+                successes=0
+                last_reason="${PROBE_REASON}"
+                sleep $((RESUME_CHECK_MINUTES * 60))
+                continue
+            fi
+        fi
+        sleep "${RUNNING_CHECK_SECONDS}"
+    fi
+done

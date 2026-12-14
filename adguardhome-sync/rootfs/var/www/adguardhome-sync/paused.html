@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AdGuardHome Sync</title>
+<style>
+  :root { color-scheme: light dark; }
+  body {
+    margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: Canvas; color: CanvasText;
+  }
+  main { max-width: 34rem; padding: 2rem; line-height: 1.5; }
+  h1 { font-size: 1.4rem; margin: 0 0 .75rem; }
+  p { margin: .5rem 0; }
+  .muted { opacity: .7; font-size: .9rem; }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="title">AdGuardHome Sync</h1>
+  <p id="message"></p>
+  <p id="reason"></p>
+  <p class="muted" id="since"></p>
+  <p class="muted" id="hint"></p>
+</main>
+<script>
+(function () {
+  "use strict";
+  var fr = (navigator.language || "en").toLowerCase().indexOf("fr") === 0;
+  var T = fr ? {
+    paused: "⏸️ Synchronisation en pause",
+    pausedMsg: "L'origine n'est pas disponible. Les répliques ne sont pas modifiées : elles gardent leur dernière configuration et continuent de répondre au réseau.",
+    debug: "🔧 Mode débogage",
+    debugMsg: "L'option « Afficher la configuration seulement » est activée : la configuration a été écrite dans le journal de l'application (mots de passe masqués) et la synchronisation ne démarre pas. Désactivez l'option puis redémarrez l'application.",
+    starting: "⏳ Démarrage en cours",
+    startingMsg: "AdGuardHome Sync démarre. Cette page se rechargera d'elle-même.",
+    reason: "Raison : ",
+    since: "Depuis : ",
+    hint: "La synchronisation reprendra seule quand l'origine sera de nouveau disponible. Cette page se met à jour chaque minute.",
+    reasons: {
+      unreachable: "l'origine ne répond pas",
+      auth: "identifiants de l'origine refusés",
+      dns_not_running: "l'interface de l'origine répond, mais son serveur DNS n'est pas démarré",
+      url: "adresse de l'origine non renseignée"
+    }
+  } : {
+    paused: "⏸️ Sync paused",
+    pausedMsg: "The origin is not available. Replicas are left untouched: they keep their last configuration and keep serving the network.",
+    debug: "🔧 Debug mode",
+    debugMsg: "The \"Print config only\" option is on: the configuration was written to the app log (passwords masked) and sync does not start. Turn the option off, then restart the app.",
+    starting: "⏳ Starting",
+    startingMsg: "AdGuardHome Sync is starting. This page will reload on its own.",
+    reason: "Reason: ",
+    since: "Since: ",
+    hint: "Sync resumes on its own once the origin is available again. This page refreshes every minute.",
+    reasons: {
+      unreachable: "the origin does not respond",
+      auth: "origin credentials rejected",
+      dns_not_running: "the origin web interface responds, but its DNS server is not running",
+      url: "origin URL is not set"
+    }
+  };
+
+  var m = location.pathname.match(/^(.*\/api\/hassio_ingress\/[^\/]+\/)/);
+  var base = m ? m[1] : "./";
+
+  function setText(id, text) {
+    document.getElementById(id).textContent = text || "";
+  }
+
+  function render(status) {
+    if (status && status.state === "paused") {
+      setText("title", T.paused);
+      setText("message", T.pausedMsg);
+      var r = status.reason || "";
+      setText("reason", T.reason + (T.reasons[r] || r));
+      if (status.since) {
+        setText("since", T.since + new Date(status.since).toLocaleString());
+      }
+      setText("hint", T.hint);
+    } else if (status && status.state === "debug") {
+      setText("title", T.debug);
+      setText("message", T.debugMsg);
+      setText("reason", "");
+      setText("since", "");
+      setText("hint", "");
+    } else {
+      setText("title", T.starting);
+      setText("message", T.startingMsg);
+      setText("reason", "");
+      setText("since", "");
+      setText("hint", "");
+    }
+  }
+
+  function refresh() {
+    fetch(base + "sdr-sync-status.json", { cache: "no-store" })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (status) {
+        if (status && status.state === "running" && document.body.dataset.seen === "paused") {
+          location.reload();
+          return;
+        }
+        if (status) { document.body.dataset.seen = status.state; }
+        render(status);
+      })
+      .catch(function () { render(null); });
+  }
+
+  refresh();
+  setInterval(refresh, 60000);
+  // En démarrage normal, recharger pour afficher l'interface dès qu'elle est prête.
+  setTimeout(function () {
+    var seen = document.body.dataset.seen;
+    if (seen !== "paused" && seen !== "debug") { location.reload(); }
+  }, 15000);
+})();
+</script>
+</body>
+</html>

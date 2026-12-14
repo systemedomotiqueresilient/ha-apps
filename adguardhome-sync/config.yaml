@@ -1,0 +1,136 @@
+---
+name: AdGuardHome Sync
+version: "0.6.0"
+slug: adguardhome_sync
+description: Synchronize AdGuard Home configuration to replica instances.
+url: https://github.com/systemedomotiqueresilient/ha-apps/tree/main/adguardhome-sync
+arch:
+  - aarch64
+  - amd64
+stage: experimental
+image: "ghcr.io/systemedomotiqueresilient/adguardhome-sync"
+startup: application
+boot: auto
+init: false
+homeassistant_api: true
+hassio_api: false
+host_network: false
+
+options:
+  log_level: "info"
+
+  # --- Synchronisation ---
+  run_sync_on_startup: true
+  sync_interval: "every_hour"
+  continue_on_error: false
+  http_client_timeout: 60
+
+  # --- Surveillance de l'origine (pause / reprise automatiques) ---
+  watchdog:
+    enabled: true
+    failures_before_pause: 5
+    successes_before_resume: 2
+    resume_check_minutes: 5
+
+  # --- Téléphone de l'administrateur ---
+  # admin_notify_target est facultatif (voir schema) : absent = détection
+  # automatique depuis les intégrations SDR.
+
+  # --- Debug ---
+  print_config_only: false
+
+  # --- Instance d'origine ---
+  origin:
+    url: ""
+    username: ""
+    password: ""
+    insecure_skip_verify: false
+    auto_setup: false
+
+  # --- Répliques ---
+  replicas:
+    - url: ""
+      username: ""
+      password: ""
+      insecure_skip_verify: false
+      auto_setup: false
+
+  # --- Interface web ---
+  api_port: 8080
+  api_dark_mode: true
+
+  # --- Fonctionnalités à synchroniser ---
+  sync_general_settings: true
+  sync_filters: true
+  sync_services: true
+  sync_client_settings: true
+  sync_query_log_config: true
+  sync_stats_config: true
+  sync_dns_server_config: true
+  sync_dns_access_lists: true
+  sync_dns_rewrites: true
+  sync_dhcp_server_config: true
+  sync_dhcp_static_leases: true
+  sync_theme: true
+  sync_tls_config: false
+
+schema:
+  log_level: "list(debug|info|warn|error)"
+
+  run_sync_on_startup: bool
+  sync_interval: "list(every_15min|every_30min|every_hour|every_2hours|every_6hours|every_12hours|every_day|disabled)"
+  continue_on_error: bool
+  http_client_timeout: "int(5,3600)"
+
+  watchdog:
+    enabled: bool
+    failures_before_pause: "int(1,60)"
+    successes_before_resume: "int(1,10)"
+    resume_check_minutes: "int(1,60)"
+
+  admin_notify_target: "str?"
+
+  print_config_only: bool
+
+  origin:
+    url: url
+    username: str
+    password: password
+    insecure_skip_verify: bool
+    auto_setup: bool
+
+  replicas:
+    - url: url
+      username: str
+      password: password
+      insecure_skip_verify: bool
+      auto_setup: bool
+
+  api_port: port?
+  api_dark_mode: bool
+
+  sync_general_settings: bool
+  sync_filters: bool
+  sync_services: bool
+  sync_client_settings: bool
+  sync_query_log_config: bool
+  sync_stats_config: bool
+  sync_dns_server_config: bool
+  sync_dns_access_lists: bool
+  sync_dns_rewrites: bool
+  sync_dhcp_server_config: bool
+  sync_dhcp_static_leases: bool
+  sync_theme: bool
+  sync_tls_config: bool
+
+# Direct access to the web UI is off by default (no authentication on this
+# port): the sidebar goes through Ingress and Home Assistant authentication.
+ports:
+  8080/tcp: null
+ports_description:
+  8080/tcp: AdGuardHome Sync Web UI (optional direct access)
+
+ingress: true
+ingress_port: 8099
+panel_icon: mdi:shield-sync
+panel_title: AdGuardHome Sync

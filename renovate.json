@@ -1,0 +1,24 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended"],
+  "minimumReleaseAge": "7 days",
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "adguardhome-sync version embedded in each app image",
+      "managerFilePatterns": ["/(^|/)Dockerfile$/"],
+      "matchStrings": ["ARG ADGUARDHOME_SYNC_VERSION=\"(?<currentValue>[0-9.]+)\""],
+      "depNameTemplate": "bakito/adguardhome-sync",
+      "datasourceTemplate": "github-releases",
+      "extractVersionTemplate": "^v(?<version>.*)$"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Base image: per-architecture name, updated by hand after testing",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["/hassio-addons\\/base/"],
+      "enabled": false
+    }
+  ]
+}

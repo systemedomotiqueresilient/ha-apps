@@ -1,0 +1,33 @@
+#!/usr/bin/with-contenv bashio
+# shellcheck shell=bash
+# ==============================================================================
+# Home Assistant Add-on: AdGuardHome Sync — Nginx Ingress Proxy
+# ==============================================================================
+
+bashio::log.info "Attente de l'interface web sur le port 8080..."
+
+# /livez répond dès que le programme tourne, sans dépendre de l'état de
+# l'origine (/readyz renverrait 503 tant que l'origine est en erreur).
+# En pause, le programme ne tourne pas : on n'attend pas, la page
+# d'information prend le relais.
+elapsed=0
+until curl -s -f --max-time 2 "http://127.0.0.1:8080/livez" -o /dev/null 2>&1; do
+    if [ -f /run/adguardhome-sync/paused ]; then
+        bashio::log.info "Synchronisation en pause : page d'information servie"
+        break
+    fi
+    if grep -q '"debug"' /run/adguardhome-sync/status.json 2>/dev/null; then
+        bashio::log.info "Mode débogage : page d'information servie"
+        break
+    fi
+    if [ "${elapsed}" -ge 90 ]; then
+        bashio::log.warning "Timeout 90s — démarrage nginx quand même"
+        break
+    fi
+    sleep 2
+    elapsed=$((elapsed + 2))
+done
+
+bashio::log.info "Démarrage du proxy Ingress (port 8099 -> 8080)..."
+mkdir -p /run/nginx
+exec nginx -g "daemon off;"

@@ -1,0 +1,118 @@
+---
+configuration:
+  log_level:
+    name: Log level
+    description: >-
+      Amount of detail in the app log. "debug" also shows every check of the
+      origin made by the watchdog.
+  run_sync_on_startup:
+    name: Run sync on startup
+    description: Run a synchronisation as soon as the app starts.
+  sync_interval:
+    name: Sync interval
+    description: >-
+      How often the origin configuration is copied to the replicas.
+      "disabled" turns off scheduled syncs (manual sync from the web UI only).
+  continue_on_error:
+    name: Continue on error
+    description: >-
+      Keep syncing the other replicas when one of them fails.
+  http_client_timeout:
+    name: Request timeout (seconds)
+    description: >-
+      Maximum duration of a request to the origin or a replica. Prevents a
+      sync from hanging for hours on an instance that stopped answering.
+  watchdog:
+    name: Origin watchdog
+    description: >-
+      Pauses the sync when the origin is unavailable, and resumes it on its
+      own. Replicas are left untouched during the pause.
+    fields:
+      enabled:
+        name: Enabled
+        description: Turn the automatic pause and resume on or off.
+      failures_before_pause:
+        name: Failures before pause
+        description: Consecutive failed checks (one per minute) before pausing.
+      successes_before_resume:
+        name: Successes before resume
+        description: Consecutive successful checks before resuming.
+      resume_check_minutes:
+        name: Check interval during pause (minutes)
+        description: Time between two checks of the origin while paused.
+  admin_notify_target:
+    name: Admin phone (optional)
+    description: >-
+      Notify entity (notify.xxx) or service (notify.mobile_app_xxx) warned
+      when the sync pauses and resumes. Leave empty to use the admin phone
+      chosen in the SDR integrations, if any.
+  print_config_only:
+    name: Print config only (debug)
+    description: >-
+      Prints the generated configuration and exits without syncing.
+      Warning: the output contains passwords in clear text, never share it
+      as is.
+  origin:
+    name: Origin
+    description: The AdGuard Home instance whose configuration is copied.
+    fields:
+      url:
+        name: URL
+        description: Address of the origin web interface, e.g. http://192.0.2.10:3000
+      username:
+        name: Username
+      password:
+        name: Password
+      insecure_skip_verify:
+        name: Skip TLS verification
+        description: Accept an invalid or self-signed HTTPS certificate.
+      auto_setup:
+        name: Auto setup
+        description: Run the initial setup wizard automatically if needed.
+  replicas:
+    name: Replicas
+    description: AdGuard Home instances that receive the origin configuration.
+    fields:
+      url:
+        name: URL
+      username:
+        name: Username
+      password:
+        name: Password
+      insecure_skip_verify:
+        name: Skip TLS verification
+      auto_setup:
+        name: Auto setup
+  api_port:
+    name: Web UI port
+  api_dark_mode:
+    name: Web UI dark mode
+  sync_general_settings:
+    name: Sync general settings
+  sync_filters:
+    name: Sync filter lists
+  sync_services:
+    name: Sync blocked services
+  sync_client_settings:
+    name: Sync client settings
+  sync_query_log_config:
+    name: Sync query log settings
+  sync_stats_config:
+    name: Sync statistics settings
+  sync_dns_server_config:
+    name: Sync DNS server settings
+  sync_dns_access_lists:
+    name: Sync DNS access lists
+  sync_dns_rewrites:
+    name: Sync DNS rewrites
+  sync_dhcp_server_config:
+    name: Sync DHCP server settings
+  sync_dhcp_static_leases:
+    name: Sync DHCP static leases
+  sync_theme:
+    name: Sync web UI theme
+  sync_tls_config:
+    name: Sync TLS settings
+    description: Off by default; certificates usually differ between instances.
+network:
+  8080/tcp: Web UI (direct access, optional; the sidebar uses Ingress)
