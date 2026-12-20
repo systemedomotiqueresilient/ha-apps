@@ -7,7 +7,7 @@ FROM ghcr.io/hassio-addons/base/${BUILD_ARCH}:16.3.2
 ARG BUILD_ARCH
 # Version of bakito/adguardhome-sync embedded in the image (tracked by Renovate,
 # released here only after a 7-day observation period).
-ARG ADGUARDHOME_SYNC_VERSION="0.10.2"
+ARG ADGUARDHOME_SYNC_VERSION="0.10.3"
 
 LABEL \
   io.hass.type="addon" \
