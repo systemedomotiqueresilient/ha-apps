@@ -28,7 +28,11 @@ Each app embeds third-party software. To avoid shipping a fresh bug to everyone,
 
 ## En français
 
-Applications Home Assistant du projet **SDR – Système Domotique Résilient**. Ajoutez le dépôt ci-dessus dans **Paramètres → Applications → Boutique → ⋮ → Dépôts**. Les options des applications sont traduites en français ; la documentation détaillée est en anglais. Ces applications sont expérimentales : testez-les d'abord sur une instance non essentielle.
+Applications Home Assistant du projet **SDR – Système Domotique Résilient**. Ajoutez le dépôt ci-dessus dans **Paramètres → Applications → Boutique → ⋮ → Dépôts**. Les options des applications sont traduites en français ; la documentation détaillée est en anglais. Ces applications sont expérimentales : testez-les d'abord sur une instance non essentielle. Les issues sont bienvenues ; les pull requests seulement après l'accord explicite du mainteneur dans une issue (voir [CONTRIBUTING.md](CONTRIBUTING.md)).
+
+## Contributing
+
+Issues are welcome. Pull requests only after the maintainer's explicit approval in an issue: see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
