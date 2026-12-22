@@ -1,0 +1,77 @@
+name: Version guard
+
+# Fails when an app's image content changes without a new version in its
+# config.yaml. The builder tags images with that version: without this check,
+# a dependency update (Renovate) would silently republish an existing version
+# with different content.
+
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: App version bumped
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Compare app versions with the base commit
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          if [[ "${EVENT_NAME}" == "pull_request" ]]; then
+            base="${PR_BASE}"
+          else
+            base="${PUSH_BEFORE}"
+          fi
+          if [[ -z "${base}" || "${base}" =~ ^0+$ ]] \
+             || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
+            echo "No base commit to compare with: nothing to check."
+            exit 0
+          fi
+          echo "Base commit: ${base}"
+
+          read_version() {
+            # $1 = git object ("<commit>:<app>/config.yaml"), prints the version
+            git show "$1" 2>/dev/null \
+              | sed -n 's/^version:[[:space:]]*["'\'']\{0,1\}\([^"'\'']*\)["'\'']\{0,1\}[[:space:]]*$/\1/p' \
+              | head -n 1
+          }
+
+          failed=0
+          for config in */config.yaml; do
+            app="${config%/config.yaml}"
+            # Files that end up in the image (same list as the builder)
+            changed="$(git diff --name-only "${base}" HEAD -- \
+              "${app}/config.yaml" "${app}/config.json" "${app}/config.yml" \
+              "${app}/Dockerfile" "${app}/rootfs" "${app}/apparmor.txt")"
+            if [[ -z "${changed}" ]]; then
+              echo "${app}: no image change."
+              continue
+            fi
+            old="$(read_version "${base}:${app}/config.yaml")"
+            new="$(read_version "HEAD:${app}/config.yaml")"
+            if [[ -z "${old}" ]]; then
+              echo "${app}: new app (version ${new})."
+            elif [[ "${old}" == "${new}" ]]; then
+              echo "::error file=${app}/config.yaml::${app}: image content changed but the version is still ${new}. Bump 'version' in ${app}/config.yaml and add a CHANGELOG entry before merging."
+              echo "Changed files:"; echo "${changed}"
+              failed=1
+            else
+              echo "${app}: ${old} -> ${new}."
+            fi
+          done
+          exit "${failed}"
