@@ -1,6 +1,6 @@
 ---
 name: AdGuardHome Sync
-version: "0.6.0"
+version: "0.6.1"
 slug: adguardhome_sync
 description: Synchronize AdGuard Home configuration to replica instances.
 url: https://github.com/systemedomotiqueresilient/ha-apps/tree/main/adguardhome-sync
