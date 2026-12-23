@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.1
+
+- Embeds **adguardhome-sync 0.10.3** (was 0.10.2), integrated after the 7-day observation period. No functional change announced upstream: build provenance attestation (SLSA) for the released binaries, release pipeline fixes and dependency updates.
+- Tested on a Raspberry Pi 4 (aarch64) for 24 hours with one origin and four replicas: hourly syncs, nightly pause and resume, strict AppArmor profile with no denied access, security rating unchanged (8).
+
 ## 0.6.0 — first public release
 
 Published as **experimental**: tested for weeks on two Home Assistant installations (Raspberry Pi 4 and x86-64 virtual machine), with one origin and four replicas, but not yet by other users. Test it on a replica first.
