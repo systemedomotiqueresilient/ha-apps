@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.7.0
+
+- Embeds **adguardhome-sync 0.10.4** (was 0.10.3), integrated after the 7-day observation period. Upstream fixes: a disabled filter stays disabled when added to a replica; custom rules compared line by line; the Ecosia safe search setting is now synced; no crash when an instance returns fewer than 24 statistics values.
+- **Replica watch** (`replica_watch`): each replica is checked every 5 minutes, and an alert is sent after 6 failures in a row (30 minutes). One alert per outage, even if the app restarts, then a notice when the replica is back. The alert is **graded**: critical (persistent notification, phone, event) if the replica is one of the DNS servers your network hands out (IPv4 and IPv6, read from the Supervisor API `/network/info`), simple (persistent notification, event) otherwise. New events `adguardhome_sync_replica_down` / `adguardhome_sync_replica_up`.
+- **DHCP server per replica** (`dhcp_server`: `unchanged` / `enabled` / `disabled`) and **DHCP interface** (`interface_name`), passed to adguardhome-sync. They only apply when DHCP settings are synced. More than one `enabled` replica is refused: the app explains why in its log, a notification and its information page, and does not sync.
+- Optional **name** for the origin and each replica (`name`), shown in the log, notifications and information page, and sent in events (`origin_name`). Never sent to AdGuard Home.
+- `hassio_api: true` (default role), only to read the DNS servers handed out by your network. Security rating unchanged (8).
+- Ingress: the proxy now forwards `X-Forwarded-Prefix`, the header Home Assistant sends since 2026.12, with a fallback on `X-Ingress-Path` for older versions.
+- French texts use the informal "tu" form.
+- Tested on a Raspberry Pi 4 (aarch64) from 2026-12-24 to 2027-01-02 with one origin and four replicas, through three pre-releases: a replica stopped for 2 hours (critical alert, then notice on return), a refused DHCP configuration, nightly origin pauses, strict AppArmor profile with no denied access.
+
 ## 0.6.1
 
 - Embeds **adguardhome-sync 0.10.3** (was 0.10.2), integrated after the 7-day observation period. No functional change announced upstream: build provenance attestation (SLSA) for the released binaries, release pipeline fixes and dependency updates.

@@ -43,22 +43,45 @@ configuration:
       resume_check_minutes:
         name: Intervalle de vérification en pause (minutes)
         description: Temps entre deux vérifications de l'origine pendant la pause.
+  replica_watch:
+    name: Surveillance des répliques
+    description: >-
+      Vérifie chaque réplique et prévient quand l'une d'elles ne répond plus,
+      puis quand elle revient. L'alerte est critique (téléphone) si la
+      réplique fait partie des serveurs DNS distribués au réseau, simple
+      (notification Home Assistant) sinon.
+    fields:
+      enabled:
+        name: Activée
+        description: Active ou désactive la surveillance des répliques.
+      check_minutes:
+        name: Intervalle de vérification (minutes)
+        description: Temps entre deux vérifications de chaque réplique.
+      failures_before_alert:
+        name: Échecs avant l'alerte
+        description: >-
+          Nombre de vérifications ratées d'affilée avant l'alerte (6 × 5 min
+          = 30 min : un redémarrage de quelques minutes ne déclenche rien).
   admin_notify_target:
     name: Téléphone de l'administrateur (facultatif)
     description: >-
       Entité (notify.xxx) ou service (notify.mobile_app_xxx) prévenu au début
-      et à la fin d'une pause. Laisser vide pour utiliser le téléphone choisi
+      et à la fin d'une pause, et des alertes critiques sur les répliques. Laisser vide pour utiliser le téléphone choisi
       dans les intégrations SDR, s'il y en a.
   print_config_only:
     name: Afficher la configuration seulement (débogage)
     description: >-
-      Affiche la configuration générée et s'arrête sans synchroniser.
-      Attention : elle contient les mots de passe en clair, ne jamais la
-      partager telle quelle.
+      Affiche une fois la configuration générée, mots de passe et jetons
+      masqués, sans synchroniser.
   origin:
     name: Origine
     description: L'instance AdGuard Home dont la configuration est recopiée.
     fields:
+      name:
+        name: Nom (facultatif)
+        description: >-
+          Nom affiché dans le journal, les notifications et la page
+          d'information (par exemple NAS). Jamais transmis à AdGuard Home.
       url:
         name: Adresse
         description: Adresse de l'interface web de l'origine, par exemple http://192.0.2.10:3000
@@ -76,6 +99,11 @@ configuration:
     name: Répliques
     description: Les instances AdGuard Home qui reçoivent la configuration de l'origine.
     fields:
+      name:
+        name: Nom (facultatif)
+        description: >-
+          Nom affiché dans le journal et les notifications (par exemple
+          AdGuard-1). Jamais transmis à AdGuard Home.
       url:
         name: Adresse
       username:
@@ -86,6 +114,18 @@ configuration:
         name: Ignorer la vérification TLS
       auto_setup:
         name: Configuration initiale automatique
+      dhcp_server:
+        name: Serveur DHCP (facultatif)
+        description: >-
+          « enabled » allume le serveur DHCP de cette réplique, « disabled »
+          l'éteint, « unchanged » (ou vide) recopie l'état de l'origine. Une
+          seule réplique peut être en « enabled ». N'agit que si la
+          synchronisation des réglages DHCP est activée.
+      interface_name:
+        name: Interface réseau DHCP (facultatif)
+        description: >-
+          Nom de l'interface réseau de cette réplique pour son serveur DHCP
+          (par exemple eth0), quand il diffère de celui de l'origine.
   api_port:
     name: Port de l'interface web
   api_dark_mode:

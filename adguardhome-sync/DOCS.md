@@ -49,10 +49,19 @@ This app runs [adguardhome-sync](https://github.com/bakito/adguardhome-sync) (by
 | `watchdog.successes_before_resume` | integer | `2` | Consecutive successful checks before resuming |
 | `watchdog.resume_check_minutes` | integer | `5` | Minutes between two checks during a pause |
 
+### Replica watch (`replica_watch`)
+
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `replica_watch.enabled` | bool | `true` | Watch the replicas and alert when one stops answering |
+| `replica_watch.check_minutes` | integer | `5` | Minutes between two checks of each replica |
+| `replica_watch.failures_before_alert` | integer | `6` | Consecutive failed checks before the alert (6 × 5 min = 30 min) |
+
 ### Origin (`origin`)
 
 | Option | Type | Description |
 |---|---|---|
+| `origin.name` | text | Optional. Name shown in the log, notifications and information page (never sent to AdGuard Home) |
 | `origin.url` | URL | **Required.** URL of the origin instance, e.g. `http://192.0.2.10:3000` |
 | `origin.username` | text | Username |
 | `origin.password` | password | Password |
@@ -63,7 +72,26 @@ Use the IP address of the instance rather than a host name: if DNS is broken, th
 
 ### Replicas (`replicas`)
 
-A list of instances to keep in sync. Each entry accepts the same fields as `origin` (`url` is required).
+A list of instances to keep in sync. Each entry accepts the same fields as `origin` (`url` is required, `name` is optional), plus two DHCP settings:
+
+| Option | Type | Description |
+|---|---|---|
+| `dhcp_server` | `unchanged` / `enabled` / `disabled` | Optional. Forces the state of this replica's DHCP server (see below) |
+| `interface_name` | text | Optional. Network interface of this replica's DHCP server, if it differs from the origin's |
+
+### DHCP server per replica (`dhcp_server`)
+
+With `sync_dhcp_server_config`, the origin's DHCP settings are copied to the replicas, **including whether the DHCP server is on or off**. If the origin's DHCP server is on, every replica would become a DHCP server. `dhcp_server` lets you choose:
+
+- `unchanged` (or empty): the replica copies the origin's state (behaviour before 0.7.0);
+- `enabled`: the replica's DHCP server is on, whatever the origin's state;
+- `disabled`: it is off, but still receives the configuration and static leases, ready to be turned on by hand as a backup.
+
+Recommended pattern: one replica `enabled`, the others `disabled`. **Only one replica can be `enabled`**: otherwise the app refuses to start, with a notification and an information page explaining why. If the origin's own DHCP server is on while a replica is `enabled`, the log warns about it (this can be intended if they serve different subnets).
+
+The sync never modifies the origin: its DHCP server stays as set in AdGuard Home. To take it out of DHCP duty, just leave it off there.
+
+These settings only apply when `sync_dhcp_server_config` is on; otherwise the log says so. If another device (ISP box, router) already serves DHCP on your network, keep `sync_dhcp_server_config` and `sync_dhcp_static_leases` off instead.
 
 ### Web interface
 
@@ -113,15 +141,33 @@ To disable the watchdog, turn off `watchdog.enabled`.
   - with neither, only the persistent notification is created.
 - One outage is notified **only once**, even if the app restarts while it lasts.
 - If Home Assistant takes more than 30 seconds to confirm a phone notification, the log says "slow": the notification usually arrives anyway, a little late.
-- Two Home Assistant **events** can be used in your automations: `adguardhome_sync_paused` (with `reason`: `unreachable`, `auth`, `dns_not_running`…) and `adguardhome_sync_resumed`.
+- Two Home Assistant **events** can be used in your automations: `adguardhome_sync_paused` (with `reason`: `unreachable`, `auth`, `dns_not_running`…) and `adguardhome_sync_resumed`. Both also carry `origin_name`, the origin's name if set.
+- If `origin.name` is set, the log, notifications and information page name the origin (e.g. "the origin "NAS" is not answering").
 
 Log messages are currently written in French; notifications follow the language of your Home Assistant (English or French).
 
 ---
 
+## Replica watch
+
+Every 5 minutes (`replica_watch.check_minutes`), the app queries each replica, without ever modifying it. After 6 failed checks in a row (30 minutes, `replica_watch.failures_before_alert`), it alerts you, then again when the replica is back. A restart of a few minutes therefore triggers nothing.
+
+**The alert is graded** according to the DNS servers your network hands out to devices. The app reads them on the Home Assistant host, which receives them like any other device (DHCP in IPv4, router advertisements in IPv6):
+
+- **🔴 Critical**: the replica is one of these servers, so your devices query it. Persistent notification, **administrator's phone** and event.
+- **🟠 Simple**: it is not one of them. No effect on your devices, but it is no longer synced. Persistent notification and event, no phone.
+
+A replica is recognised by the address in its URL **and** by the addresses its own AdGuard Home announces, IPv6 included: a replica configured by IPv4 but handed out in IPv6 is still recognised. At start-up, the log lists the DNS servers handed out and the replicas concerned.
+
+One outage is notified only once, even if the app restarts while it lasts. Two events are sent: `adguardhome_sync_replica_down` and `adguardhome_sync_replica_up`, with `replica_name`, `replica_url`, `level` (`critical`, `simple`, or `unknown` if the DNS servers handed out are not known) and `reason`.
+
+To read the DNS servers handed out, the app needs read access to the Supervisor API (`/network/info`, default role).
+
+---
+
 ## Debug mode (`print_config_only`)
 
-Prints the configuration generated for adguardhome-sync once, **without syncing**, to check that your options are passed correctly. Passwords, tokens and cookies are masked in the output. The watchdog and the web interface do not run in this mode: turn the option off and restart the app to sync again.
+Prints the configuration generated for adguardhome-sync once, **without syncing**, to check that your options are passed correctly. Passwords, tokens and cookies are masked in the output, but it still contains the addresses of your instances: review it before posting it anywhere. The watchdog and the web interface do not run in this mode: turn the option off and restart the app to sync again.
 
 ---
 
@@ -142,6 +188,7 @@ Prints the configuration generated for adguardhome-sync once, **without syncing*
 
 - Security rating **8/8**: strict AppArmor profile, Ingress, no host network, default Supervisor API role.
 - `homeassistant_api` is only used to send notifications and events, and to read the "admin phone" sensors (read-only).
+- `hassio_api` (default role) is only used to read the DNS servers handed out by your network (`/network/info`), for the replica watch.
 - Passwords are passed to adguardhome-sync through environment variables and to the origin probe through standard input: they never appear in the process list.
 
 ## Support

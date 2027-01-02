@@ -33,9 +33,12 @@
     paused: "⏸️ Synchronisation en pause",
     pausedMsg: "L'origine n'est pas disponible. Les répliques ne sont pas modifiées : elles gardent leur dernière configuration et continuent de répondre au réseau.",
     debug: "🔧 Mode débogage",
-    debugMsg: "L'option « Afficher la configuration seulement » est activée : la configuration a été écrite dans le journal de l'application (mots de passe masqués) et la synchronisation ne démarre pas. Désactivez l'option puis redémarrez l'application.",
+    debugMsg: "L'option « Afficher la configuration seulement » est activée : la configuration a été écrite dans le journal de l'application (mots de passe masqués) et la synchronisation ne démarre pas. Désactive l'option puis redémarre l'application.",
     starting: "⏳ Démarrage en cours",
     startingMsg: "AdGuardHome Sync démarre. Cette page se rechargera d'elle-même.",
+    configError: "⛔ Configuration refusée",
+    configErrorMsg: "Plusieurs répliques ont « Serveur DHCP » sur « enabled ». Une seule réplique peut être le serveur DHCP du réseau. Corrige la configuration de l'application puis redémarre-la ; le détail est dans son journal.",
+    origin: "Origine : ",
     reason: "Raison : ",
     since: "Depuis : ",
     hint: "La synchronisation reprendra seule quand l'origine sera de nouveau disponible. Cette page se met à jour chaque minute.",
@@ -52,6 +55,9 @@
     debugMsg: "The \"Print config only\" option is on: the configuration was written to the app log (passwords masked) and sync does not start. Turn the option off, then restart the app.",
     starting: "⏳ Starting",
     startingMsg: "AdGuardHome Sync is starting. This page will reload on its own.",
+    configError: "⛔ Configuration rejected",
+    configErrorMsg: "Several replicas have \"DHCP server\" set to \"enabled\". Only one replica can be the network's DHCP server. Fix the app configuration, then restart it; details are in its log.",
+    origin: "Origin: ",
     reason: "Reason: ",
     since: "Since: ",
     hint: "Sync resumes on its own once the origin is available again. This page refreshes every minute.",
@@ -75,11 +81,18 @@
       setText("title", T.paused);
       setText("message", T.pausedMsg);
       var r = status.reason || "";
-      setText("reason", T.reason + (T.reasons[r] || r));
+      var o = status.origin_name ? " (" + T.origin + status.origin_name + ")" : "";
+      setText("reason", T.reason + (T.reasons[r] || r) + o);
       if (status.since) {
         setText("since", T.since + new Date(status.since).toLocaleString());
       }
       setText("hint", T.hint);
+    } else if (status && status.state === "config_error") {
+      setText("title", T.configError);
+      setText("message", T.configErrorMsg);
+      setText("reason", "");
+      setText("since", "");
+      setText("hint", "");
     } else if (status && status.state === "debug") {
       setText("title", T.debug);
       setText("message", T.debugMsg);
@@ -114,7 +127,7 @@
   // En démarrage normal, recharger pour afficher l'interface dès qu'elle est prête.
   setTimeout(function () {
     var seen = document.body.dataset.seen;
-    if (seen !== "paused" && seen !== "debug") { location.reload(); }
+    if (seen !== "paused" && seen !== "debug" && seen !== "config_error") { location.reload(); }
   }, 15000);
 })();
 </script>

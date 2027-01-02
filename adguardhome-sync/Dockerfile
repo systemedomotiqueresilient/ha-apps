@@ -7,7 +7,7 @@ FROM ghcr.io/hassio-addons/base/${BUILD_ARCH}:16.3.2
 ARG BUILD_ARCH
 # Version of bakito/adguardhome-sync embedded in the image (tracked by Renovate,
 # released here only after a 7-day observation period).
-ARG ADGUARDHOME_SYNC_VERSION="0.10.3"
+ARG ADGUARDHOME_SYNC_VERSION="0.10.4"
 
 LABEL \
   io.hass.type="addon" \
@@ -38,4 +38,5 @@ COPY rootfs /
 RUN chmod a+x \
     /etc/services.d/adguardhome-sync/run \
     /etc/services.d/nginx/run \
-    /etc/services.d/origin-watchdog/run
+    /etc/services.d/origin-watchdog/run \
+    /etc/services.d/replica-watchdog/run
