@@ -13,6 +13,8 @@ SYNC_SERVICE_DIR="${SYNC_SERVICE_DIR:-/run/service/adguardhome-sync}"
 HA_API="${HA_API:-http://supervisor/core/api}"
 PROBE_TIMEOUT=10
 NOTIFICATION_ID="adguardhome_sync_pause"
+CONFIG_NOTIFICATION_ID="adguardhome_sync_config"
+SUPERVISOR_API="${SUPERVISOR_API:-http://supervisor}"
 # Envoi vers le téléphone : Home Assistant attend la réponse du service de
 # notifications push, parfois lent (cas réels des 2026-12-08 et 2026-12-09 :
 # notification reçue, mais réponse au-delà de 10 s).
@@ -36,27 +38,37 @@ opt() {
     fi
 }
 
+# --- Noms affichés (0.7.0, facultatifs, jamais transmis à AdGuard Home) --------
+origin_name() {
+    opt '.origin.name' ''
+}
+
+# instance_label <nom> <adresse> : « nom (adresse) », ou l'adresse seule.
+instance_label() {
+    if [ -n "$1" ]; then
+        echo "$1 ($2)"
+    else
+        echo "$2"
+    fi
+}
+
 watchdog_enabled() {
     [ "$(opt '.watchdog.enabled' 'true')" = "true" ] \
         && [ "$(opt '.print_config_only' 'false')" != "true" ]
 }
 
-# --- Sonde de l'origine -------------------------------------------------------
-# Retourne 0 si l'origine répond ET si son serveur DNS est démarré (running: true).
-# Écrit la raison d'un échec dans la variable globale PROBE_REASON.
-PROBE_REASON=""
-probe_origin() {
-    local url user pass insecure body code
-    url=$(opt '.origin.url' '')
-    user=$(opt '.origin.username' '')
-    pass=$(opt '.origin.password' '')
-    insecure=$(opt '.origin.insecure_skip_verify' 'false')
+# --- Requête vers l'API d'une instance AdGuard Home ---------------------------
+# instance_get <chemin jq de l'instance> <chemin sous /control> : écrit le corps
+# puis, sur la dernière ligne, le code HTTP (000 si l'instance ne répond pas).
+# Exemples : instance_get '.origin' status ; instance_get '.replicas[0]' status
+instance_get() {
+    local url user pass insecure
+    url=$(opt "${1}.url" '')
+    user=$(opt "${1}.username" '')
+    pass=$(opt "${1}.password" '')
+    insecure=$(opt "${1}.insecure_skip_verify" 'false')
     url="${url%/}"
-
-    if [ -z "${url}" ]; then
-        PROBE_REASON="url"
-        return 1
-    fi
+    shift
 
     local -a extra=()
     [ "${insecure}" = "true" ] && extra+=(--insecure)
@@ -65,9 +77,27 @@ probe_origin() {
     # Échappement pour le fichier de configuration de curl : \ puis ".
     user="${user//\\/\\\\}"; user="${user//\"/\\\"}"
     pass="${pass//\\/\\\\}"; pass="${pass//\"/\\\"}"
-    body=$(printf 'user = "%s:%s"\n' "${user}" "${pass}" \
+    printf 'user = "%s:%s"\n' "${user}" "${pass}" \
         | curl -s --max-time "${PROBE_TIMEOUT}" -K - "${extra[@]}" \
-            -w '\n%{http_code}' "${url}/control/status" 2>/dev/null)
+            -w '\n%{http_code}' "${url}/control/${1}" 2>/dev/null
+}
+
+origin_get() {
+    instance_get '.origin' "$1"
+}
+
+# --- Sonde de l'origine -------------------------------------------------------
+# Retourne 0 si l'origine répond ET si son serveur DNS est démarré (running: true).
+# Écrit la raison d'un échec dans la variable globale PROBE_REASON.
+PROBE_REASON=""
+probe_origin() {
+    local body code
+    if [ -z "$(opt '.origin.url' '')" ]; then
+        PROBE_REASON="url"
+        return 1
+    fi
+
+    body=$(origin_get "status")
     code="${body##*$'\n'}"
     body="${body%$'\n'*}"
 
@@ -91,8 +121,8 @@ probe_origin() {
 write_status() {
     # write_status <state> <reason> <since ISO>
     jq -n --arg state "$1" --arg reason "$2" --arg since "$3" \
-        --arg updated "$(date -Iseconds)" \
-        '{state: $state, reason: $reason, since: $since, updated: $updated}' \
+        --arg updated "$(date -Iseconds)" --arg origin "$(origin_name)" \
+        '{state: $state, reason: $reason, since: $since, updated: $updated, origin_name: $origin}' \
         > "${STATUS_FILE}.tmp" && mv "${STATUS_FILE}.tmp" "${STATUS_FILE}"
 }
 
@@ -122,18 +152,25 @@ ha_lang() {
 }
 
 reason_text() {
-    local lang="$1"
+    # reason_text <fr|en> <raison> : le nom de l'origine, s'il est renseigné,
+    # suit le mot « origine » (0.7.0).
+    local lang="$1" name n_fr="" n_en=""
+    name=$(origin_name)
+    if [ -n "${name}" ]; then
+        n_fr=" « ${name} »"
+        n_en=" \"${name}\""
+    fi
     case "${lang}:${2}" in
-        fr:unreachable)     echo "l'origine ne répond pas" ;;
-        fr:auth)            echo "identifiants de l'origine refusés" ;;
-        fr:dns_not_running) echo "l'interface de l'origine répond, mais son serveur DNS n'est pas démarré" ;;
+        fr:unreachable)     echo "l'origine${n_fr} ne répond pas" ;;
+        fr:auth)            echo "identifiants de l'origine${n_fr} refusés" ;;
+        fr:dns_not_running) echo "l'interface de l'origine${n_fr} répond, mais son serveur DNS n'est pas démarré" ;;
         fr:url)             echo "adresse de l'origine non renseignée" ;;
-        fr:*)               echo "réponse inattendue de l'origine (${2})" ;;
-        en:unreachable)     echo "the origin does not respond" ;;
-        en:auth)            echo "origin credentials rejected" ;;
-        en:dns_not_running) echo "the origin web interface responds, but its DNS server is not running" ;;
+        fr:*)               echo "réponse inattendue de l'origine${n_fr} (${2})" ;;
+        en:unreachable)     echo "the origin${n_en} does not respond" ;;
+        en:auth)            echo "origin${n_en} credentials rejected" ;;
+        en:dns_not_running) echo "the origin${n_en} web interface responds, but its DNS server is not running" ;;
         en:url)             echo "origin URL is not set" ;;
-        *)                  echo "unexpected answer from the origin (${2})" ;;
+        *)                  echo "unexpected answer from the origin${n_en} (${2})" ;;
     esac
 }
 
@@ -158,9 +195,24 @@ ha_post() {
     return 1
 }
 
+# --- Serveurs DNS distribués au réseau (0.7.0) -------------------------------
+# distributed_dns : une adresse par ligne (IPv4 et IPv6), telles que reçues par
+# l'hôte Home Assistant (DHCP, annonces IPv6). Lecture seule, API du Supervisor
+# (/network/info, accessible avec le rôle par défaut). Rien si indisponible.
+distributed_dns() {
+    curl -s --max-time 10 \
+        -H "Authorization: Bearer ${SUPERVISOR_TOKEN}" \
+        "${SUPERVISOR_API}/network/info" 2>/dev/null \
+        | jq -r '.data.interfaces[]? | select(.enabled != false)
+                 | ((.ipv4.nameservers // []) + (.ipv6.nameservers // []))[]
+                 | sub("/[0-9]+$"; "")' 2>/dev/null \
+        | sort -u
+}
+
 fire_event() {
     # fire_event <type> <reason>
-    ha_post "/events/${1}" "$(jq -n --arg reason "$2" '{reason: $reason}')" \
+    ha_post "/events/${1}" "$(jq -n --arg reason "$2" --arg origin "$(origin_name)" \
+            '{reason: $reason, origin_name: $origin}')" \
         || bashio::log.warning "Évènement ${1} non envoyé à Home Assistant"
 }
 
@@ -197,7 +249,7 @@ resolve_notify_target() {
         return 0
     fi
     if [ "${count}" -gt 1 ]; then
-        bashio::log.warning "Plusieurs téléphones admin différents dans les intégrations SDR ($(echo "${found}" | jq -r 'map(.[0]) | join(", ")')) : aucun envoi. Renseignez l'option admin_notify_target." >&2
+        bashio::log.warning "Plusieurs téléphones admin différents dans les intégrations SDR ($(echo "${found}" | jq -r 'map(.[0]) | join(", ")')) : aucun envoi. Renseigne l'option admin_notify_target." >&2
     fi
     return 1
 }
@@ -214,7 +266,7 @@ notify_call() {
 }
 
 send_phone() {
-    # send_phone <titre> <message>
+    # send_phone <titre> <message> [étiquette, adguardhome_sync_pause par défaut]
     local target payload
     target=$(resolve_notify_target) || return 0
     [ -z "${target}" ] && return 0
@@ -230,21 +282,23 @@ send_phone() {
     # Sinon service notify.<nom>
     local service="${target#notify.}"
     payload=$(jq -n --arg t "$1" --arg m "$2" \
-        '{title: $t, message: $m, data: {tag: "adguardhome_sync_pause", notification_icon: "mdi:shield-sync"}}')
+        --arg tag "${3:-adguardhome_sync_pause}" \
+        '{title: $t, message: $m, data: {tag: $tag, notification_icon: "mdi:shield-sync"}}')
     notify_call "/services/notify/${service}" "${payload}" "notify.${service}"
 }
 
 persistent_notification() {
-    # persistent_notification <titre> <message>
+    # persistent_notification <titre> <message> [identifiant]
     ha_post "/services/persistent_notification/create" \
-        "$(jq -n --arg t "$1" --arg m "$2" --arg id "${NOTIFICATION_ID}" \
+        "$(jq -n --arg t "$1" --arg m "$2" --arg id "${3:-${NOTIFICATION_ID}}" \
             '{title: $t, message: $m, notification_id: $id}')" \
         || bashio::log.warning "Notification persistante non créée"
 }
 
 dismiss_persistent_notification() {
+    # dismiss_persistent_notification [identifiant]
     ha_post "/services/persistent_notification/dismiss" \
-        "$(jq -n --arg id "${NOTIFICATION_ID}" '{notification_id: $id}')" || true
+        "$(jq -n --arg id "${1:-${NOTIFICATION_ID}}" '{notification_id: $id}')" || true
 }
 
 # --- Bascules -----------------------------------------------------------------
@@ -302,15 +356,22 @@ leave_pause() {
     write_status "running" "" "$(date -Iseconds)"
     lang=$(ha_lang)
 
-    if [ "${lang}" = "fr" ]; then
-        title="▶️ AdGuardHome Sync a repris"
-        message="L'origine est de nouveau disponible : la synchronisation reprend."
-    else
-        title="▶️ AdGuardHome Sync resumed"
-        message="The origin is available again: sync resumes."
+    local name n_fr="" n_en=""
+    name=$(origin_name)
+    if [ -n "${name}" ]; then
+        n_fr=" « ${name} »"
+        n_en=" \"${name}\""
     fi
 
-    bashio::log.info "REPRISE : l'origine est de nouveau disponible"
+    if [ "${lang}" = "fr" ]; then
+        title="▶️ AdGuardHome Sync a repris"
+        message="L'origine${n_fr} est de nouveau disponible : la synchronisation reprend."
+    else
+        title="▶️ AdGuardHome Sync resumed"
+        message="The origin${n_en} is available again: sync resumes."
+    fi
+
+    bashio::log.info "REPRISE : l'origine${n_fr} est de nouveau disponible"
     fire_event "adguardhome_sync_resumed" ""
     dismiss_persistent_notification
     send_phone "${title}" "${message}"

@@ -12,6 +12,9 @@ Powered by [bakito/adguardhome-sync](https://github.com/bakito/adguardhome-sync)
 - adguardhome-sync dashboard in the Home Assistant sidebar (Ingress)
 - Per-feature sync switches, multiple replicas
 - **Origin watchdog**: the sync pauses while the origin is unavailable (web interface down or DNS not running), replicas stay untouched, and it resumes on its own
+- **Replica watch**: an alert when a replica stops answering, critical (phone) if your network hands it out as a DNS server
+- **DHCP per replica**: choose which replica serves DHCP, the others keep a ready-to-use copy
+- Optional names for the origin and replicas, used in the log and notifications
 - Persistent notification, optional phone notification, and Home Assistant events for your automations
 - Security rating 8/8 (strict AppArmor profile, no host network)
 

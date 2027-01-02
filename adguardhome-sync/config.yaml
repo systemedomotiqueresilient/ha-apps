@@ -1,6 +1,6 @@
 ---
 name: AdGuardHome Sync
-version: "0.6.1"
+version: "0.7.0"
 slug: adguardhome_sync
 description: Synchronize AdGuard Home configuration to replica instances.
 url: https://github.com/systemedomotiqueresilient/ha-apps/tree/main/adguardhome-sync
@@ -13,7 +13,7 @@ startup: application
 boot: auto
 init: false
 homeassistant_api: true
-hassio_api: false
+hassio_api: true
 host_network: false
 
 options:
@@ -31,6 +31,12 @@ options:
     failures_before_pause: 5
     successes_before_resume: 2
     resume_check_minutes: 5
+
+  # --- Surveillance des répliques (0.7.0) ---
+  replica_watch:
+    enabled: true
+    check_minutes: 5
+    failures_before_alert: 6
 
   # --- Téléphone de l'administrateur ---
   # admin_notify_target est facultatif (voir schema) : absent = détection
@@ -87,12 +93,17 @@ schema:
     failures_before_pause: "int(1,60)"
     successes_before_resume: "int(1,10)"
     resume_check_minutes: "int(1,60)"
+  replica_watch:
+    enabled: bool
+    check_minutes: "int(1,60)"
+    failures_before_alert: "int(1,100)"
 
   admin_notify_target: "str?"
 
   print_config_only: bool
 
   origin:
+    name: "str?"
     url: url
     username: str
     password: password
@@ -100,11 +111,14 @@ schema:
     auto_setup: bool
 
   replicas:
-    - url: url
+    - name: "str?"
+      url: url
       username: str
       password: password
       insecure_skip_verify: bool
       auto_setup: bool
+      dhcp_server: "list(unchanged|enabled|disabled)?"
+      interface_name: "str?"
 
   api_port: port?
   api_dark_mode: bool

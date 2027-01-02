@@ -20,6 +20,10 @@ until curl -s -f --max-time 2 "http://127.0.0.1:8080/livez" -o /dev/null 2>&1; d
         bashio::log.info "Mode débogage : page d'information servie"
         break
     fi
+    if grep -q '"config_error"' /run/adguardhome-sync/status.json 2>/dev/null; then
+        bashio::log.info "Configuration refusée : page d'information servie"
+        break
+    fi
     if [ "${elapsed}" -ge 90 ]; then
         bashio::log.warning "Timeout 90s — démarrage nginx quand même"
         break

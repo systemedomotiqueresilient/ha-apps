@@ -38,4 +38,5 @@ COPY rootfs /
 RUN chmod a+x \
     /etc/services.d/adguardhome-sync/run \
     /etc/services.d/nginx/run \
-    /etc/services.d/origin-watchdog/run
+    /etc/services.d/origin-watchdog/run \
+    /etc/services.d/replica-watchdog/run

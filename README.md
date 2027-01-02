@@ -20,7 +20,7 @@ https://github.com/systemedomotiqueresilient/ha-apps
 
 ![aarch64](https://img.shields.io/badge/aarch64-yes-green.svg) ![amd64](https://img.shields.io/badge/amd64-yes-green.svg) ![Experimental](https://img.shields.io/badge/stage-experimental-orange.svg) ![Security rating 8](https://img.shields.io/badge/security%20rating-8-green.svg)
 
-Keeps several [AdGuard Home](https://github.com/AdguardTeam/AdGuardHome) instances in sync: the configuration of a main instance (origin) is copied to your replicas. Runs [bakito/adguardhome-sync](https://github.com/bakito/adguardhome-sync), with an origin watchdog that pauses the sync while the origin is unavailable and notifies you.
+Keeps several [AdGuard Home](https://github.com/AdguardTeam/AdGuardHome) instances in sync: the configuration of a main instance (origin) is copied to your replicas. Runs [bakito/adguardhome-sync](https://github.com/bakito/adguardhome-sync), with an origin watchdog that pauses the sync while the origin is unavailable, and a replica watch that alerts you when a replica stops answering.
 
 ## Update policy
 
@@ -28,7 +28,7 @@ Each app embeds third-party software. To avoid shipping a fresh bug to everyone,
 
 ## En français
 
-Applications Home Assistant du projet **SDR – Système Domotique Résilient**. Ajoutez le dépôt ci-dessus dans **Paramètres → Applications → Boutique → ⋮ → Dépôts**. Les options des applications sont traduites en français ; la documentation détaillée est en anglais. Ces applications sont expérimentales : testez-les d'abord sur une instance non essentielle. Les issues sont bienvenues ; les pull requests seulement après l'accord explicite du mainteneur dans une issue (voir [CONTRIBUTING.md](CONTRIBUTING.md)).
+Applications Home Assistant du projet **SDR – Système Domotique Résilient**. Ajoute le dépôt ci-dessus dans **Paramètres → Applications → Boutique → ⋮ → Dépôts**. Les options des applications sont traduites en français ; la documentation détaillée est en anglais. Ces applications sont expérimentales : teste-les d'abord sur une instance non essentielle. Les issues sont bienvenues ; les pull requests seulement après l'accord explicite du mainteneur dans une issue (voir [CONTRIBUTING.md](CONTRIBUTING.md)).
 
 ## Contributing
 

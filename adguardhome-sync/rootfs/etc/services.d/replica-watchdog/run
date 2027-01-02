@@ -1,0 +1,274 @@
+#!/usr/bin/with-contenv bashio
+# shellcheck shell=bash
+# ==============================================================================
+# AdGuardHome Sync — surveillance des répliques (0.7.0)
+# ==============================================================================
+# Vérifie chaque réplique (/control/status) et prévient quand l'une d'elles ne
+# répond plus depuis plusieurs vérifications, puis quand elle revient.
+#
+# Alerte graduée selon les serveurs DNS distribués au réseau (vus par l'hôte
+# Home Assistant : DHCP en IPv4, annonces en IPv6) :
+#   - critique : la réplique fait partie de ces serveurs, les appareils
+#     l'interrogent -> notification persistante + téléphone + évènement ;
+#   - simple : elle n'en fait pas partie -> notification persistante +
+#     évènement, sans téléphone.
+# Une réplique est reconnue par l'adresse de son URL et par les adresses que
+# son AdGuard Home annonce lui-même (dns_addresses, dont l'IPv6).
+#
+# Ne modifie jamais les répliques. Indépendant de la pause de l'origine.
+# ==============================================================================
+# shellcheck source=/dev/null
+source /usr/local/lib/adguardhome-sync/common.sh
+
+replica_count=$(jq '.replicas | length' /data/options.json 2>/dev/null || echo 0)
+
+if [ "$(opt '.replica_watch.enabled' 'true')" != "true" ] \
+    || [ "$(opt '.print_config_only' 'false')" = "true" ] \
+    || [ "${replica_count}" -eq 0 ]; then
+    bashio::log.info "Surveillance des répliques désactivée"
+    exec sleep 86400
+fi
+
+CHECK_MINUTES=$(opt '.replica_watch.check_minutes' '5')
+FAILURES_BEFORE_ALERT=$(opt '.replica_watch.failures_before_alert' '6')
+REPLICA_STATE_DIR="${REPLICA_STATE_DIR:-/data/replicas}"
+mkdir -p "${REPLICA_STATE_DIR}" "${STATE_DIR}"
+
+bashio::log.info "Surveillance des répliques : alerte après ${FAILURES_BEFORE_ALERT} échec(s) à ${CHECK_MINUTES} min d'intervalle"
+
+# --- Outils -------------------------------------------------------------------
+# Clé stable d'une réplique, tirée de son URL (l'ordre de la liste peut changer).
+replica_key() {
+    printf '%s' "$1" | tr -c 'A-Za-z0-9' '_' | cut -c1-80
+}
+
+# Adresse (hôte) d'une URL, sans crochets IPv6 ni port.
+url_host() {
+    local h="${1#*://}"
+    h="${h%%/*}"
+    if [[ "${h}" == \[* ]]; then
+        h="${h#[}"; h="${h%%]*}"
+    else
+        h="${h%%:*}"
+    fi
+    echo "${h}"
+}
+
+# Adresses connues d'une réplique : hôte de l'URL + dernières dns_addresses.
+replica_addresses() {
+    # replica_addresses <url> <clé>
+    url_host "$1"
+    cat "${STATE_DIR}/replica_${2}_addresses" 2>/dev/null || true
+}
+
+# Niveau d'alerte : « critical » si une adresse de la réplique est distribuée.
+replica_level() {
+    # replica_level <url> <clé>
+    local dns addrs
+    dns=$(distributed_dns)
+    if [ -z "${dns}" ]; then
+        echo "unknown"
+        return 0
+    fi
+    addrs=$(replica_addresses "$1" "$2" | sort -u)
+    if [ -n "$(comm -12 <(echo "${dns}") <(echo "${addrs}"))" ]; then
+        echo "critical"
+    else
+        echo "simple"
+    fi
+}
+
+# Sonde : 0 si la réplique répond et que son serveur DNS tourne.
+REPLICA_REASON=""
+probe_replica() {
+    # probe_replica <index> <clé>
+    local body code
+    body=$(instance_get ".replicas[${1}]" "status")
+    code="${body##*$'\n'}"
+    body="${body%$'\n'*}"
+    case "${code}" in
+        000|"") REPLICA_REASON="unreachable"; return 1 ;;
+        401|403) REPLICA_REASON="auth"; return 1 ;;
+        200) ;;
+        *) REPLICA_REASON="http_${code}"; return 1 ;;
+    esac
+    if [ "$(echo "${body}" | jq -r '.running // false' 2>/dev/null)" != "true" ]; then
+        REPLICA_REASON="dns_not_running"
+        return 1
+    fi
+    # Garder les adresses annoncées (IPv4/IPv6) pour reconnaître la réplique
+    # dans les serveurs DNS distribués, même quand elle ne répondra plus.
+    echo "${body}" | jq -r '.dns_addresses[]? | sub("%.*$"; "")' 2>/dev/null \
+        > "${STATE_DIR}/replica_${2}_addresses" || true
+    REPLICA_REASON=""
+    return 0
+}
+
+replica_reason_text() {
+    case "$1:$2" in
+        fr:unreachable)     echo "ne répond pas" ;;
+        fr:auth)            echo "refuse les identifiants" ;;
+        fr:dns_not_running) echo "répond, mais son serveur DNS n'est pas démarré" ;;
+        fr:*)               echo "répond de façon inattendue (${2})" ;;
+        en:unreachable)     echo "does not respond" ;;
+        en:auth)            echo "rejects the credentials" ;;
+        en:dns_not_running) echo "responds, but its DNS server is not running" ;;
+        *)                  echo "responds unexpectedly (${2})" ;;
+    esac
+}
+
+replica_event() {
+    # replica_event <type> <nom> <url> <niveau> <raison>
+    ha_post "/events/${1}" "$(jq -n --arg n "$2" --arg u "$3" --arg l "$4" --arg r "$5" \
+            '{replica_name: $n, replica_url: $u, level: $l, reason: $r}')" \
+        || bashio::log.warning "Évènement ${1} non envoyé à Home Assistant"
+}
+
+alert_down() {
+    # alert_down <nom> <url> <clé> <raison> <minutes>
+    local name="$1" url="$2" key="$3" reason="$4" minutes="$5"
+    local label level lang title message
+    label=$(instance_label "${name}" "${url}")
+    level=$(replica_level "${url}" "${key}")
+    lang=$(ha_lang)
+
+    if [ "${lang}" = "fr" ]; then
+        case "${level}" in
+            critical)
+                title="🔴 Réplique DNS injoignable : ${name:-${url}}"
+                message="La réplique ${label} $(replica_reason_text fr "${reason}") depuis environ ${minutes} min. Elle fait partie des serveurs DNS distribués au réseau : les appareils qui l'interrogent attendent avant de passer au serveur suivant." ;;
+            simple)
+                title="🟠 Réplique injoignable : ${name:-${url}}"
+                message="La réplique ${label} $(replica_reason_text fr "${reason}") depuis environ ${minutes} min. Elle ne fait pas partie des serveurs DNS distribués au réseau : pas d'effet sur les appareils, mais elle n'est plus synchronisée." ;;
+            *)
+                title="🟠 Réplique injoignable : ${name:-${url}}"
+                message="La réplique ${label} $(replica_reason_text fr "${reason}") depuis environ ${minutes} min. (Serveurs DNS distribués au réseau inconnus : gravité non évaluée.)" ;;
+        esac
+    else
+        case "${level}" in
+            critical)
+                title="🔴 DNS replica unreachable: ${name:-${url}}"
+                message="Replica ${label} $(replica_reason_text en "${reason}") for about ${minutes} min. It is one of the DNS servers distributed to the network: devices that query it wait before moving to the next server." ;;
+            simple)
+                title="🟠 Replica unreachable: ${name:-${url}}"
+                message="Replica ${label} $(replica_reason_text en "${reason}") for about ${minutes} min. It is not one of the DNS servers distributed to the network: no effect on devices, but it is no longer synced." ;;
+            *)
+                title="🟠 Replica unreachable: ${name:-${url}}"
+                message="Replica ${label} $(replica_reason_text en "${reason}") for about ${minutes} min. (DNS servers distributed to the network unknown: severity not assessed.)" ;;
+        esac
+    fi
+
+    case "${level}" in
+        critical) bashio::log.warning "RÉPLIQUE INJOIGNABLE (critique, DNS distribué) : ${label} $(replica_reason_text fr "${reason}")" ;;
+        *)        bashio::log.warning "RÉPLIQUE INJOIGNABLE : ${label} $(replica_reason_text fr "${reason}")" ;;
+    esac
+
+    jq -n --arg since "$(date -Iseconds)" --arg shown "$(date '+%d/%m %H:%M')" \
+        --arg level "${level}" --arg reason "${reason}" \
+        '{since: $since, since_shown: $shown, level: $level, reason: $reason}' > "${REPLICA_STATE_DIR}/${key}.json" 2>/dev/null \
+        || bashio::log.warning "Marqueur de réplique non écrit"
+
+    persistent_notification "${title}" "${message}" "adguardhome_sync_replica_${key}"
+    if [ "${level}" = "critical" ]; then
+        send_phone "${title}" "${message}" "adguardhome_sync_replica_${key}"
+    fi
+    replica_event "adguardhome_sync_replica_down" "${name}" "${url}" "${level}" "${reason}"
+}
+
+alert_up() {
+    # alert_up <nom> <url> <clé>
+    local name="$1" url="$2" key="$3"
+    local label level since lang title message
+    label=$(instance_label "${name}" "${url}")
+    level=$(jq -r '.level // "simple"' "${REPLICA_STATE_DIR}/${key}.json" 2>/dev/null || echo simple)
+    since=$(jq -r '.since_shown // .since // ""' "${REPLICA_STATE_DIR}/${key}.json" 2>/dev/null || echo "")
+    lang=$(ha_lang)
+
+    if [ "${lang}" = "fr" ]; then
+        title="🟢 Réplique de nouveau joignable : ${name:-${url}}"
+        message="La réplique ${label} répond de nouveau${since:+ (signalée injoignable le ${since})}. Elle sera resynchronisée au prochain passage."
+    else
+        title="🟢 Replica reachable again: ${name:-${url}}"
+        message="Replica ${label} responds again${since:+ (reported unreachable on ${since})}. It will be synced on the next run."
+    fi
+
+    bashio::log.info "RÉPLIQUE DE NOUVEAU JOIGNABLE : ${label}"
+    rm -f "${REPLICA_STATE_DIR}/${key}.json"
+    dismiss_persistent_notification "adguardhome_sync_replica_${key}"
+    if [ "${level}" = "critical" ]; then
+        send_phone "${title}" "${message}" "adguardhome_sync_replica_${key}"
+    fi
+    replica_event "adguardhome_sync_replica_up" "${name}" "${url}" "${level}" ""
+}
+
+# --- Démarrage -----------------------------------------------------------------
+declare -a failures
+declare -A known_keys=()
+for (( i=0; i<replica_count; i++ )); do
+    failures[i]=0
+    known_keys["$(replica_key "$(opt ".replicas[${i}].url" '')")"]=1
+done
+
+# Alertes en cours pour des répliques retirées de la configuration : les clore.
+for marker in "${REPLICA_STATE_DIR}"/*.json; do
+    [ -e "${marker}" ] || continue
+    key=$(basename "${marker}" .json)
+    if [ -z "${known_keys[${key}]:-}" ]; then
+        rm -f "${marker}"
+        dismiss_persistent_notification "adguardhome_sync_replica_${key}"
+    fi
+done
+
+# Laisser l'application démarrer et la synchro de démarrage passer.
+sleep 120
+
+# Une ligne au démarrage : serveurs DNS distribués et répliques concernées.
+dns_list=$(distributed_dns | paste -sd ' ' -)
+if [ -z "${dns_list}" ]; then
+    bashio::log.warning "Serveurs DNS distribués au réseau inconnus (API du Supervisor indisponible) : les alertes ne seront pas graduées"
+else
+    bashio::log.info "Serveurs DNS distribués au réseau : ${dns_list}"
+fi
+
+while true; do
+    for (( i=0; i<replica_count; i++ )); do
+        url=$(opt ".replicas[${i}].url" '')
+        name=$(opt ".replicas[${i}].name" '')
+        [ -z "${url}" ] && continue
+        key=$(replica_key "${url}")
+
+        if probe_replica "${i}" "${key}"; then
+            failures[i]=0
+            # Alerte en cours (y compris d'avant un redémarrage) : annoncer le retour.
+            if [ -f "${REPLICA_STATE_DIR}/${key}.json" ]; then
+                alert_up "${name}" "${url}" "${key}"
+            fi
+        else
+            failures[i]=$(( ${failures[i]:-0} + 1 ))
+            bashio::log.debug "Réplique $(instance_label "${name}" "${url}") indisponible (${failures[i]}/${FAILURES_BEFORE_ALERT}) : ${REPLICA_REASON}"
+            # Une seule alerte par coupure, même après un redémarrage de l'app.
+            if [ "${failures[i]}" -ge "${FAILURES_BEFORE_ALERT}" ] \
+                && [ ! -f "${REPLICA_STATE_DIR}/${key}.json" ]; then
+                alert_down "${name}" "${url}" "${key}" "${REPLICA_REASON}" \
+                    $(( failures[i] * CHECK_MINUTES ))
+            fi
+        fi
+    done
+
+    # Après le premier passage (adresses connues) : quelles répliques sont
+    # interrogées par les appareils, donc en alerte critique.
+    if [ -z "${levels_logged:-}" ] && [ -n "${dns_list}" ]; then
+        levels_logged=1
+        critical_list=""
+        for (( i=0; i<replica_count; i++ )); do
+            url=$(opt ".replicas[${i}].url" '')
+            [ -z "${url}" ] && continue
+            if [ "$(replica_level "${url}" "$(replica_key "${url}")")" = "critical" ]; then
+                critical_list="${critical_list:+${critical_list}, }$(instance_label "$(opt ".replicas[${i}].name" '')" "${url}")"
+            fi
+        done
+        bashio::log.info "Répliques distribuées au réseau (alerte critique) : ${critical_list:-aucune}"
+    fi
+
+    sleep $(( CHECK_MINUTES * 60 ))
+done

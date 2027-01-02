@@ -84,7 +84,7 @@ export ORIGIN_USERNAME=$(bashio::config 'origin.username')
 export ORIGIN_PASSWORD=$(bashio::config 'origin.password')
 export ORIGIN_INSECURE_SKIP_VERIFY=$(bashio::config 'origin.insecure_skip_verify')
 export ORIGIN_AUTO_SETUP=$(bashio::config 'origin.auto_setup')
-bashio::log.info "Instance d'origine : ${ORIGIN_URL}"
+bashio::log.info "Instance d'origine : $(instance_label "$(origin_name)" "${ORIGIN_URL}")"
 
 # --- Répliques ---
 # On compte les répliques directement avec jq sur /data/options.json.
@@ -94,16 +94,81 @@ bashio::log.info "Instance d'origine : ${ORIGIN_URL}"
 replica_count=$(jq -r '.replicas | length' /data/options.json)
 bashio::log.info "Nombre de repliques configurees : ${replica_count}"
 
+# Serveur DHCP par réplique (0.7.0) : « enabled » / « disabled » forcent l'état
+# du serveur DHCP de la réplique (REPLICA<n>_DHCP_SERVER_ENABLED d'adguardhome-sync),
+# « unchanged » ou vide recopie l'état de l'origine. adguardhome-sync n'applique
+# ces réglages qu'avec la synchronisation des réglages DHCP (actionDHCPServerConfig).
+dhcp_enabled_labels=()
+dhcp_override_count=0
+
 for (( i=0; i<replica_count; i++ )); do
     index=$((i + 1))
-    url=$(jq -r ".replicas[${i}].url" /data/options.json)
+    url=$(opt ".replicas[${i}].url" '')
+    name=$(opt ".replicas[${i}].name" '')
     export "REPLICA${index}_URL=${url}"
     export "REPLICA${index}_USERNAME=$(jq -r ".replicas[${i}].username" /data/options.json)"
     export "REPLICA${index}_PASSWORD=$(jq -r ".replicas[${i}].password" /data/options.json)"
     export "REPLICA${index}_INSECURE_SKIP_VERIFY=$(jq -r ".replicas[${i}].insecure_skip_verify" /data/options.json)"
     export "REPLICA${index}_AUTO_SETUP=$(jq -r ".replicas[${i}].auto_setup" /data/options.json)"
-    bashio::log.info "Replique #${index} : ${url}"
+
+    detail=""
+    dhcp=$(opt ".replicas[${i}].dhcp_server" 'unchanged')
+    case "${dhcp}" in
+        enabled)
+            export "REPLICA${index}_DHCP_SERVER_ENABLED=true"
+            dhcp_enabled_labels+=("$(instance_label "${name}" "${url}")")
+            dhcp_override_count=$((dhcp_override_count + 1))
+            detail=" — serveur DHCP : activé" ;;
+        disabled)
+            export "REPLICA${index}_DHCP_SERVER_ENABLED=false"
+            dhcp_override_count=$((dhcp_override_count + 1))
+            detail=" — serveur DHCP : désactivé" ;;
+    esac
+    iface=$(opt ".replicas[${i}].interface_name" '')
+    if [ -n "${iface}" ]; then
+        export "REPLICA${index}_INTERFACE_NAME=${iface}"
+        dhcp_override_count=$((dhcp_override_count + 1))
+        detail="${detail} — interface DHCP : ${iface}"
+    fi
+    bashio::log.info "Replique #${index} : $(instance_label "${name}" "${url}")${detail}"
 done
+
+# --- Garde DHCP : un seul serveur DHCP désigné parmi les répliques -------------
+# Décision de Mathieu (2026-12-22) : au plus une réplique en « enabled »,
+# sinon l'app refuse de démarrer.
+if [ "${#dhcp_enabled_labels[@]}" -gt 1 ]; then
+    list=$(printf '%s, ' "${dhcp_enabled_labels[@]}"); list="${list%, }"
+    bashio::log.error "Configuration refusée : ${#dhcp_enabled_labels[@]} répliques ont « Serveur DHCP » sur « enabled » (${list}). Une seule réplique peut être le serveur DHCP : corrige la configuration puis redémarre l'application."
+    write_status "config_error" "dhcp_multiple" "$(date -Iseconds)"
+    if [ "$(ha_lang)" = "fr" ]; then
+        persistent_notification "⛔ AdGuardHome Sync : configuration refusée" \
+            "Plusieurs répliques ont « Serveur DHCP » sur « enabled » (${list}). Une seule réplique peut être le serveur DHCP du réseau. La synchronisation ne démarre pas tant que ce n'est pas corrigé." \
+            "${CONFIG_NOTIFICATION_ID}"
+    else
+        persistent_notification "⛔ AdGuardHome Sync: configuration rejected" \
+            "Several replicas have \"DHCP server\" set to \"enabled\" (${list}). Only one replica can be the network's DHCP server. Sync does not start until this is fixed." \
+            "${CONFIG_NOTIFICATION_ID}"
+    fi
+    exec sleep 86400
+fi
+
+# Configuration acceptée : effacer une éventuelle notification « configuration
+# refusée » laissée par un démarrage précédent (0.7.0b2).
+dismiss_persistent_notification "${CONFIG_NOTIFICATION_ID}"
+
+if [ "${dhcp_override_count}" -gt 0 ] && [ "$(bashio::config 'sync_dhcp_server_config')" != "true" ]; then
+    bashio::log.warning "Réglages DHCP par réplique ignorés : la synchronisation des réglages du serveur DHCP est désactivée."
+fi
+
+# Serveur DHCP de l'origine actif + une réplique désignée = deux serveurs DHCP.
+# Avertissement seulement (deux sous-réseaux différents peuvent être voulus).
+if [ "${#dhcp_enabled_labels[@]}" -eq 1 ] && [ "$(bashio::config 'sync_dhcp_server_config')" = "true" ]; then
+    dhcp_status=$(origin_get "dhcp/status")
+    if [ "${dhcp_status##*$'\n'}" = "200" ] \
+        && [ "$(echo "${dhcp_status%$'\n'*}" | jq -r '.enabled // false' 2>/dev/null)" = "true" ]; then
+        bashio::log.warning "Le serveur DHCP de l'origine est actif et la réplique ${dhcp_enabled_labels[0]} est désignée serveur DHCP : deux serveurs DHCP sur le réseau, sauf s'ils servent des sous-réseaux différents."
+    fi
+fi
 
 # --- Interface web ---
 export API_PORT=8080
@@ -137,7 +202,7 @@ if [ "${PRINT_CONFIG_ONLY}" = "true" ]; then
             -e 's/^([A-Za-z0-9_]*(PASSWORD|TOKEN|COOKIE)[A-Za-z0-9_]*=).*/\1********/' \
             -e 's/^([[:space:]]*-?[[:space:]]*(password|cookie|token)[[:space:]]*:[[:space:]]*).+/\1********/I'
     fi
-    bashio::log.warning "Mode débogage actif : la synchronisation ne démarre pas. Désactivez « Afficher la configuration seulement » puis redémarrez l'application."
+    bashio::log.warning "Mode débogage actif : la synchronisation ne démarre pas. Désactive « Afficher la configuration seulement » puis redémarre l'application."
     exec sleep 86400
 fi
 
